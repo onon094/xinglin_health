@@ -1,0 +1,25 @@
+# LLM / Agent
+langchain
+langchain-core
+langchain-openai
+langchain-huggingface
+langgraph
+openai
+
+# 知识图谱
+neo4j
+
+# 向量检索（RAG）
+pymilvus
+langchain-milvus
+milvus-lite        # 注意：Milvus Lite 官方仅支持 Linux/macOS，Windows 下安装可能失败，备选方案见 readme
+sentence-transformers
+
+# Web / 配置
+fastapi
+uvicorn
+pydantic
+python-dotenv
+
+# 可选：缓存（--cache 模式）
+# redis

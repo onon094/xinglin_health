@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>杏林大健康</title>
+<link rel="stylesheet" href="/static/common.css">
+<style>
+  .app { display: flex; flex-direction: column; height: 100vh; }
+  .topbar { background: var(--card); border-bottom: 1px solid var(--border); padding: 12px 28px; display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+  .topbar .seal { width: 40px; height: 40px; font-size: 22px; }
+  .topbar .title { font-family: var(--font-title); font-size: 20px; color: var(--primary); letter-spacing: 1px; }
+  .topbar .sub { color: var(--text-muted); font-size: 13px; }
+
+  .body { display: flex; flex: 1; min-height: 0; }
+  .history { width: 240px; background: #F1EBDE; border-right: 1px solid var(--border); display: flex; flex-direction: column; flex-shrink: 0; }
+  .history .new-btn { margin: 16px; }
+  .history .hist-title { padding: 0 16px 8px; font-size: 13px; color: var(--text-muted); }
+  .history .hist-list { flex: 1; overflow-y: auto; padding: 0 8px 8px; }
+  .hist-item { padding: 10px 12px; border-radius: 10px; cursor: pointer; font-size: 13px; color: var(--text); margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hist-item:hover { background: rgba(31,77,63,.06); }
+  .hist-item.active { background: var(--ok-bg); color: var(--primary); }
+  .hist-item .time { display: block; font-size: 11px; color: var(--text-muted); }
+
+  .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--paper); }
+  .chat-scroll { flex: 1; overflow-y: auto; padding: 28px 20px; }
+  .chat-inner { max-width: 760px; margin: 0 auto; }
+
+  .empty-state { text-align: center; padding-top: 18vh; }
+  .empty-state .seal { width: 64px; height: 64px; font-size: 34px; border-radius: 14px; margin: 0 auto 18px; }
+  .empty-state .big { font-family: var(--font-title); font-size: 26px; color: var(--primary); letter-spacing: 2px; }
+  .empty-state .tip { color: var(--text-muted); font-size: 14px; margin-top: 8px; }
+
+  .msg-row { display: flex; margin-bottom: 18px; }
+  .msg-row.user { justify-content: flex-end; }
+  .bubble-user { background: var(--ok-bg); color: var(--primary); padding: 10px 16px; border-radius: 14px 14px 4px 14px; max-width: 72%; font-size: 14px; white-space: pre-wrap; }
+  .card-answer { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px 20px; max-width: 88%; font-size: 14px; }
+  .card-answer .ans-text { white-space: pre-wrap; }
+  .card-answer .fallback-tip { margin-top: 12px; color: var(--accent); font-size: 12px; }
+  .card-answer .src-foot { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--border); color: var(--text-muted); font-size: 12px; }
+  .thinking { color: var(--text-muted); font-size: 14px; padding: 16px 20px; }
+
+  .input-bar { border-top: 1px solid var(--border); background: var(--card); padding: 14px 20px 12px; flex-shrink: 0; }
+  .input-row { max-width: 760px; margin: 0 auto; display: flex; gap: 10px; }
+  .input-row textarea { flex: 1; resize: none; height: 48px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; font-family: var(--font-body); font-size: 14px; }
+  .input-row textarea:focus { outline: none; border-color: var(--primary); }
+  .input-row .btn { height: 48px; padding: 0 24px; }
+  .compliance { text-align: center; color: var(--text-muted); font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <span class="seal">杏</span>
+    <span class="title">杏林大健康</span>
+    <span class="sub">亚健康调理 · 信息咨询</span>
+  </header>
+
+  <div class="body">
+    <aside class="history">
+      <button class="btn new-btn" onclick="newChat()">+ 新建对话</button>
+      <div class="hist-title">历史会话</div>
+      <div class="hist-list" id="hist-list"></div>
+    </aside>
+
+    <main class="chat">
+      <div class="chat-scroll" id="chat-scroll">
+        <div class="chat-inner" id="chat-inner"></div>
+      </div>
+
+      <div class="input-bar">
+        <div class="input-row">
+          <textarea id="input" placeholder="请输入您想咨询的健康问题…"></textarea>
+          <button class="btn" id="send-btn" onclick="send()">发送</button>
+        </div>
+        <div class="compliance">本平台仅提供大健康信息咨询，不替代专业医师建议</div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+const SRC_CN = { knowledge_graph: '知识图谱', documents: '文献库' };
+const STORE_KEY = 'xinglin_sessions';
+
+let sessions = JSON.parse(localStorage.getItem(STORE_KEY) || '[]');
+let currentId = localStorage.getItem('xinglin_current') || null;
+
+function save() { localStorage.setItem(STORE_KEY, JSON.stringify(sessions)); }
+function cur() { return sessions.find(s => String(s.id) === String(currentId)) || null; }
+
+function newChat() {
+  currentId = null;
+  localStorage.removeItem('xinglin_current');
+  render();
+  document.getElementById('input').focus();
+}
+
+function switchChat(id) {
+  currentId = String(id);
+  localStorage.setItem('xinglin_current', currentId);
+  render();
+}
+
+function fmtTime(ts) {
+  const d = new Date(ts);
+  const now = new Date();
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  if (d.toDateString() === now.toDateString()) return hm;
+  return `${d.getMonth() + 1}-${d.getDate()} ${hm}`;
+}
+
+function renderHistory() {
+  const list = sessions.slice().reverse().map(s => `
+    <div class="hist-item ${String(s.id) === String(currentId) ? 'active' : ''}" onclick="switchChat('${s.id}')">
+      ${esc(s.title)}<span class="time">${fmtTime(s.time)}</span>
+    </div>`).join('');
+  document.getElementById('hist-list').innerHTML = list;
+}
+
+function render() {
+  renderHistory();
+  const s = cur();
+  const inner = document.getElementById('chat-inner');
+  if (!s || !s.messages.length) {
+    inner.innerHTML = `
+      <div class="empty-state">
+        <span class="seal">杏</span>
+        <div class="big">杏林大健康</div>
+        <div class="tip">输入您想咨询的健康问题，开始对话</div>
+      </div>`;
+    return;
+  }
+  inner.innerHTML = s.messages.map(m => {
+    if (m.role === 'user') {
+      return `<div class="msg-row user"><div class="bubble-user">${esc(m.content)}</div></div>`;
+    }
+    const src = (m.source || []).map(x => SRC_CN[x] || x).join(' · ');
+    return `<div class="msg-row">
+      <div class="card-answer">
+        <div class="ans-text">${esc(m.content)}</div>
+        ${(m.fallback && m.intent) ? `<div class="fallback-tip">本回答依据有限，仅供参考，建议咨询专业健康顾问。</div>` : ''}
+        ${src ? `<div class="src-foot">参考来源：${esc(src)}</div>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+  scrollBottom();
+}
+
+function scrollBottom() {
+  const el = document.getElementById('chat-scroll');
+  el.scrollTop = el.scrollHeight;
+}
+
+async function send() {
+  const input = document.getElementById('input');
+  const question = input.value.trim();
+  if (!question) return;
+  input.value = '';
+
+  // 无当前会话则新建
+  if (!cur()) {
+    const s = { id: Date.now(), title: question.slice(0, 24), messages: [], time: Date.now() };
+    sessions.push(s);
+    currentId = String(s.id);
+    localStorage.setItem('xinglin_current', currentId);
+  }
+  const s = cur();
+  s.messages.push({ role: 'user', content: question });
+  save();
+  render();
+
+  // 等待状态
+  const btn = document.getElementById('send-btn');
+  btn.disabled = true;
+  btn.textContent = '思考中…';
+  s.messages.push({ role: 'assistant', content: '思考中…', fallback: false, source: [], thinking: true });
+  render();
+
+  try {
+    const resp = await fetch('/v1/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question })
+    });
+    const data = await resp.json().catch(() => ({}));
+    // 替换 thinking 占位
+    s.messages.pop();
+    s.messages.push({
+      role: 'assistant',
+      content: data.answer || '抱歉，系统暂时无法处理该问题，请稍后重试。',
+      fallback: !!data.fallback,
+      intent: data.intent || '',
+      source: data.source || []
+    });
+  } catch (e) {
+    s.messages.pop();
+    s.messages.push({ role: 'assistant', content: '网络异常，请稍后重试。', fallback: true, source: [] });
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '发送';
+    save();
+    render();
+  }
+}
+
+document.getElementById('input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+
+function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+render();
+</script>
+</body>
+</html>

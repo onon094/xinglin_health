@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>总览 · 杏林后台</title>
+<link rel="stylesheet" href="/static/common.css">
+<style>
+  .stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 20px; }
+  .stat-card { padding: 20px 22px; }
+  .stat-card .label { color: var(--text-muted); font-size: 13px; }
+  .stat-card .value { font-size: 30px; font-family: var(--font-title); color: var(--primary); margin-top: 4px; }
+  .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }
+  .panel { padding: 20px 22px; }
+  .panel-title { font-size: 15px; font-family: var(--font-title); color: var(--primary); margin-bottom: 14px; }
+  .health-item { display: flex; align-items: center; justify-content: space-between; padding: 11px 0; border-bottom: 1px solid var(--border); }
+  .health-item:last-child { border-bottom: none; }
+  .health-name { display: flex; align-items: center; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 10px; flex-shrink: 0; }
+  .dot.ok { background: var(--primary); }
+  .dot.err { background: var(--danger); }
+  .big-rate { font-size: 34px; font-family: var(--font-title); color: var(--accent); }
+  .sub-line { color: var(--text-muted); font-size: 13px; margin-top: 6px; }
+  .big-pending { font-size: 34px; font-family: var(--font-title); color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <header class="topbar">
+      <h1>总览</h1>
+      <div class="date" id="today"></div>
+    </header>
+    <main class="content">
+      <div class="stat-grid">
+        <div class="card stat-card"><div class="label">图谱节点总数</div><div class="value" id="total-nodes">-</div></div>
+        <div class="card stat-card"><div class="label">图谱关系总数</div><div class="value" id="total-rels">-</div></div>
+        <div class="card stat-card"><div class="label">向量库条目</div><div class="value" id="vector-count">-</div></div>
+        <div class="card stat-card"><div class="label">今日问答数</div><div class="value" id="today-count">-</div></div>
+      </div>
+
+      <div class="row-2">
+        <div class="card panel">
+          <div class="panel-title">依赖健康状态</div>
+          <div class="health-item"><span class="health-name"><span class="dot" id="h-neo4j"></span>Neo4j 图谱数据库</span><span id="t-neo4j"></span></div>
+          <div class="health-item"><span class="health-name"><span class="dot" id="h-milvus"></span>Milvus 向量库</span><span id="t-milvus"></span></div>
+          <div class="health-item"><span class="health-name"><span class="dot" id="h-llm"></span>大模型服务</span><span id="t-llm"></span></div>
+        </div>
+        <div class="card panel">
+          <div class="panel-title">图谱标签分布（前 6）</div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>标签</th><th>节点数</th></tr></thead>
+              <tbody id="label-dist"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="row-2">
+        <div class="card panel">
+          <div class="panel-title">今日拒答率</div>
+          <div class="big-rate" id="reject-rate">-</div>
+          <div class="sub-line" id="reject-detail"></div>
+        </div>
+        <div class="card panel">
+          <div class="panel-title">待处理</div>
+          <div class="big-pending" id="pending-count">-</div>
+          <div class="sub-line">未收录问题等待补图谱 / 补文献</div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script src="/admin-ui/common.js"></script>
+<script>
+requireAuth();
+injectSidebar('overview');
+document.getElementById('today').textContent = todayString();
+
+function setHealth(dotId, txtId, ok) {
+  document.getElementById(dotId).className = 'dot ' + (ok ? 'ok' : 'err');
+  document.getElementById(txtId).textContent = ok ? '正常' : '异常';
+  document.getElementById(txtId).className = ok ? 'tag tag-ok' : 'tag tag-err';
+}
+
+async function loadDashboard() {
+  const resp = await api('/admin/dashboard');
+  const d = await resp.json();
+
+  document.getElementById('total-nodes').textContent = formatNumber(d.graph.total_nodes);
+  document.getElementById('total-rels').textContent = formatNumber(d.graph.total_relationships);
+  document.getElementById('vector-count').textContent = formatNumber(d.vector.count);
+  document.getElementById('today-count').textContent = formatNumber(d.conversations.today);
+
+  setHealth('h-neo4j', 't-neo4j', d.health.neo4j);
+  setHealth('h-milvus', 't-milvus', d.health.milvus);
+  setHealth('h-llm', 't-llm', d.health.llm);
+
+  const rows = Object.entries(d.graph.nodes)
+    .sort((a, b) => b[1] - a[1]).slice(0, 6);
+  document.getElementById('label-dist').innerHTML = rows.map(([k, v]) =>
+    `<tr><td title="${k}">${labelCn(k)}</td><td>${formatNumber(v)}</td></tr>`).join('');
+
+  const rate = d.conversations.fallback_rate * 100;
+  document.getElementById('reject-rate').textContent = rate.toFixed(1) + '%';
+  document.getElementById('reject-detail').textContent =
+    `${d.conversations.fallback} / ${d.conversations.today} 条回答依据不足，已进入未收录问题池`;
+}
+
+async function loadPending() {
+  const resp = await api('/admin/unanswered?status=pending&page_size=1');
+  const d = await resp.json();
+  document.getElementById('pending-count').textContent = d.total;
+}
+
+loadDashboard();
+loadPending();
+</script>
+</body>
+</html>

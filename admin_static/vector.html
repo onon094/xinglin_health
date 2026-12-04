@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>向量库管理 · 杏林后台</title>
+<link rel="stylesheet" href="/static/common.css">
+<style>
+  textarea.big { min-height: 220px; resize: vertical; }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <header class="topbar"><h1>向量库管理</h1><div class="date" id="today"></div></header>
+    <main class="content">
+      <div class="card panel">
+        <div class="filters">
+          <select id="v-source"><option value="">全部来源</option></select>
+          <input id="v-keyword" placeholder="文本关键词搜索">
+          <button class="btn" onclick="loadItems(1)">查询</button>
+          <span class="spacer"></span>
+          <button class="btn" onclick="openForm()">新增文本</button>
+          <button class="btn btn-ghost" id="rebuild-btn" onclick="rebuild()">重建索引</button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>文本摘要</th><th>来源</th><th>页码</th><th>操作</th></tr></thead>
+            <tbody id="list"></tbody>
+          </table>
+        </div>
+        <div class="empty" id="empty" style="display:none">暂无符合条件的向量条目</div>
+
+        <div class="pager">
+          <span>每页</span><select id="page-size" onchange="loadItems(1)"><option>10</option><option selected>20</option><option>50</option></select><span>条</span>
+          <button class="btn btn-ghost btn-sm" onclick="loadItems(page-1)" id="prev">上一页</button>
+          <span id="page-info">第 1 页</span>
+          <button class="btn btn-ghost btn-sm" onclick="loadItems(page+1)" id="next">下一页</button>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- 表单弹窗 -->
+<div class="modal-mask" id="form-mask">
+  <div class="modal">
+    <div class="modal-head" id="form-title"></div>
+    <div class="modal-body">
+      <div class="field"><label>来源<span class="req">*</span></label>
+        <select id="vf-source"><option value="">选择来源</option></select>
+        <input id="vf-source-new" placeholder="或输入新来源名称" style="margin-top:6px">
+      </div>
+      <div class="field"><label>页码</label><input id="vf-page" type="number" value="0"></div>
+      <div class="field"><label>文本内容<span class="req">*</span></label><textarea class="big" id="vf-text" placeholder="请输入要入库的文本内容"></textarea></div>
+      <div class="field err-hint" id="vf-err"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeForm()">取消</button>
+      <button class="btn" id="form-save" onclick="saveForm()">保存</button>
+    </div>
+  </div>
+</div>
+
+<script src="/admin-ui/common.js"></script>
+<script>
+requireAuth();
+injectSidebar('vector');
+document.getElementById('today').textContent = todayString();
+
+let page = 1, pageSize = 20, sources = null, editId = null, itemCache = {};
+
+async function loadSources() {
+  if (sources) return sources;
+  const resp = await api('/admin/vector/sources');
+  const d = await resp.json();
+  sources = d.sources;
+  const sel = document.getElementById('v-source');
+  sources.forEach(s => { const o = document.createElement('option'); o.value = s; o.textContent = s; sel.appendChild(o); });
+  return sources;
+}
+
+async function loadItems(p) {
+  await loadSources();
+  page = p;
+  pageSize = parseInt(document.getElementById('page-size').value);
+  const q = new URLSearchParams({ page: p, page_size: pageSize });
+  const src = document.getElementById('v-source').value; if (src) q.set('source', src);
+  const kw = document.getElementById('v-keyword').value.trim(); if (kw) q.set('keyword', kw);
+  const resp = await api('/admin/vector/items?' + q.toString());
+  const d = await resp.json();
+  itemCache = {};
+  d.items.forEach(r => itemCache[r.doc_id] = r);
+  const totalPages = Math.max(1, Math.ceil(d.total / pageSize));
+  document.getElementById('page-info').textContent = `第 ${p} 页 / 共 ${d.total} 条`;
+  document.getElementById('prev').disabled = p <= 1;
+  document.getElementById('next').disabled = p >= totalPages;
+  document.getElementById('empty').style.display = d.total === 0 ? '' : 'none';
+  document.getElementById('list').innerHTML = d.items.map(r => `
+    <tr>
+      <td><span class="ellipsis" title="${esc(r.text)}">${esc(r.text)}</span></td>
+      <td><span class="ellipsis" style="max-width:180px" title="${esc(r.source)}">${esc(r.source)}</span></td>
+      <td>${r.page}</td>
+      <td>
+        <button class="btn btn-link btn-sm" onclick="openForm('${esc(r.doc_id)}')">编辑</button>
+        <button class="btn btn-danger btn-sm" onclick="del('${esc(r.doc_id)}')">删除</button>
+      </td>
+    </tr>`).join('');
+}
+
+function openForm(docId) {
+  editId = docId || null;
+  document.getElementById('form-title').textContent = docId ? '编辑文本' : '新增文本';
+  const item = docId ? itemCache[docId] : null;
+  const srcSel = document.getElementById('vf-source');
+  srcSel.innerHTML = '<option value="">选择来源</option>' +
+    (sources || []).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+  document.getElementById('vf-source-new').value = '';
+  document.getElementById('vf-source-new').style.display = docId ? 'none' : '';
+  srcSel.style.display = docId ? 'none' : '';
+  if (docId) {
+    // 编辑时来源只读展示
+    document.getElementById('vf-page').parentNode.querySelector('label').textContent = '页码（来源不可改）';
+    const srcShow = document.getElementById('vf-source-new');
+    srcShow.style.display = 'block';
+    srcShow.value = item.source;
+    srcShow.disabled = true;
+    document.getElementById('vf-page').value = item.page;
+    document.getElementById('vf-text').value = item.text;
+  } else {
+    document.getElementById('vf-page').parentNode.querySelector('label').textContent = '页码';
+    document.getElementById('vf-source-new').disabled = false;
+    document.getElementById('vf-page').value = 0;
+    document.getElementById('vf-text').value = '';
+  }
+  document.getElementById('vf-err').textContent = '';
+  document.getElementById('form-mask').classList.add('show');
+}
+
+async function saveForm() {
+  const err = document.getElementById('vf-err');
+  err.textContent = '';
+  const text = document.getElementById('vf-text').value.trim();
+  if (!text) { err.textContent = '请填写文本内容'; return; }
+  const btn = document.getElementById('form-save');
+  btn.disabled = true;
+  try {
+    let url, method, payload;
+    if (editId) {
+      url = '/admin/vector/items/' + encodeURIComponent(editId);
+      method = 'PUT';
+      payload = { text };
+    } else {
+      let source = document.getElementById('vf-source').value;
+      const newSrc = document.getElementById('vf-source-new').value.trim();
+      if (newSrc) source = newSrc;
+      if (!source) { err.textContent = '请选择或输入来源'; return; }
+      url = '/admin/vector/items';
+      method = 'POST';
+      payload = { text, source, page: parseInt(document.getElementById('vf-page').value) || 0 };
+    }
+    const resp = await api(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) { err.textContent = data.detail || '保存失败'; return; }
+    toast('保存成功，已重新向量化');
+    closeForm();
+    sources = null;
+    document.getElementById('v-source').innerHTML = '<option value="">全部来源</option>';
+    loadItems(page);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function del(docId) {
+  confirmDialog('删除文本', '确认删除该向量条目？将进入回收站。', async () => {
+    const resp = await api('/admin/vector/items/' + encodeURIComponent(docId), { method: 'DELETE' });
+    const d = await resp.json().catch(() => ({}));
+    if (!resp.ok) { toast(d.detail || '删除失败', 'error'); return; }
+    toast('已删除，进入回收站');
+    loadItems(page);
+  }, '删除', true);
+}
+
+async function rebuild() {
+  const btn = document.getElementById('rebuild-btn');
+  confirmDialog('重建索引', '重建索引会把全库重新向量化一遍，耗时数分钟，确认继续？', async () => {
+    btn.disabled = true;
+    btn.textContent = '重建中…';
+    try {
+      const resp = await api('/admin/vector/rebuild', { method: 'POST' });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) { toast(data.detail || '重建失败', 'error'); }
+      else { toast(`重建完成，共 ${data.count} 条`); }
+      loadItems(page);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '重建索引';
+    }
+  }, '开始重建');
+}
+
+function closeForm() { document.getElementById('form-mask').classList.remove('show'); }
+function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+// 从「未收录问题池」跳转时带入关键词，自动填入搜索框
+const _kw = new URLSearchParams(location.search).get('keyword');
+if (_kw) document.getElementById('v-keyword').value = _kw;
+
+loadSources().then(() => loadItems(1));
+</script>
+</body>
+</html>

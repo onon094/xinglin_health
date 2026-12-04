@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>在线测试台 · 杏林后台</title>
+<link rel="stylesheet" href="/static/common.css">
+<style>
+  .result-card { margin-top: 14px; padding: 18px 20px; }
+  .result-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .result-body { white-space: pre-wrap; font-size: 14px; color: var(--text); }
+  .result-empty { color: var(--text-muted); font-size: 13px; }
+  .mode-name { font-family: var(--font-title); font-size: 15px; color: var(--primary); }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <header class="topbar"><h1>在线测试台</h1><div class="date" id="today"></div></header>
+    <main class="content">
+      <div class="card panel">
+        <div class="filters">
+          <input id="tb-question" placeholder="输入问题" style="flex:1;min-width:260px">
+          <select id="tb-mode">
+            <option value="nl2cypher">nl2cypher（知识图谱）</option>
+            <option value="rag">rag（医学文献）</option>
+            <option value="hybrid">hybrid（双路召回）</option>
+            <option value="router">router（意图路由）</option>
+          </select>
+          <button class="btn" id="run-one" onclick="runOne()">发送</button>
+          <button class="btn btn-ghost" id="run-all" onclick="runAll()">一键跑完 4 个 mode</button>
+        </div>
+
+        <div id="results"></div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script src="/admin-ui/common.js"></script>
+<script>
+requireAuth();
+injectSidebar('testbench');
+document.getElementById('today').textContent = todayString();
+
+const MODES = ['nl2cypher', 'rag', 'hybrid', 'router'];
+const MODE_CN = { nl2cypher: '知识图谱', rag: '医学文献', hybrid: '双路召回', router: '意图路由' };
+const SRC_CN = { knowledge_graph: '知识图谱', documents: '文献库' };
+
+function buildCards() {
+  document.getElementById('results').innerHTML = MODES.map(m => `
+    <div class="card result-card" id="card-${m}">
+      <div class="result-head">
+        <span class="mode-name">${m}</span>
+        <span class="tag tag-neutral">${MODE_CN[m]}</span>
+        <span id="tag-${m}"></span>
+      </div>
+      <div class="result-empty" id="body-${m}">尚未运行</div>
+    </div>`).join('');
+}
+
+function fillResult(m, data) {
+  const tags = [];
+  tags.push(data.ok ? '<span class="tag tag-ok">ok</span>' : '<span class="tag tag-err">失败</span>');
+  tags.push(data.fallback ? '<span class="tag tag-warn">拒答</span>' : '<span class="tag tag-ok">非拒答</span>');
+  if (data.intent) tags.push(`<span class="tag tag-neutral">intent=${esc(data.intent)}</span>`);
+  const src = (data.source || []).map(s => SRC_CN[s] || s).join('+');
+  if (src) tags.push(`<span class="tag tag-neutral">source=${esc(src)}</span>`);
+  document.getElementById('tag-' + m).innerHTML = tags.join('');
+  document.getElementById('body-' + m).className = 'result-body';
+  document.getElementById('body-' + m).textContent = data.answer || '(空回答)';
+}
+
+async function callRun(question, mode) {
+  const resp = await api('/admin/testbench/run', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, mode })
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) { toast(data.detail || mode + ' 运行失败', 'error'); return null; }
+  return data;
+}
+
+async function runOne() {
+  const question = document.getElementById('tb-question').value.trim();
+  if (!question) { toast('请输入问题', 'error'); return; }
+  const mode = document.getElementById('tb-mode').value;
+  const btn = document.getElementById('run-one');
+  btn.disabled = true;
+  try {
+    const data = await callRun(question, mode);
+    if (data) fillResult(mode, data);
+  } finally { btn.disabled = false; }
+}
+
+async function runAll() {
+  const question = document.getElementById('tb-question').value.trim();
+  if (!question) { toast('请输入问题', 'error'); return; }
+  const btn = document.getElementById('run-all');
+  btn.disabled = true;
+  btn.textContent = '运行中…';
+  try {
+    for (const m of MODES) {
+      document.getElementById('body-' + m).className = 'result-empty';
+      document.getElementById('body-' + m).textContent = '运行中…';
+      document.getElementById('tag-' + m).innerHTML = '';
+      const data = await callRun(question, m);
+      if (data) fillResult(m, data);
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '一键跑完 4 个 mode';
+  }
+}
+
+function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+buildCards();
+</script>
+</body>
+</html>

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>会话管理 · 杏林后台</title>
+<link rel="stylesheet" href="/static/common.css">
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <header class="topbar"><h1>会话管理</h1><div class="date" id="today"></div></header>
+    <main class="content">
+      <div class="card panel">
+        <div class="filters">
+          <input type="date" id="f-start" title="开始时间">
+          <span>~</span>
+          <input type="date" id="f-end" title="结束时间">
+          <input id="f-keyword" placeholder="关键词搜索">
+          <select id="f-mode">
+            <option value="">全部 mode</option>
+            <option value="router">router</option>
+            <option value="nl2cypher">nl2cypher</option>
+            <option value="rag">rag</option>
+            <option value="hybrid">hybrid</option>
+          </select>
+          <select id="f-intent" disabled>
+            <option value="">intent（待接口）</option>
+            <option value="graph">graph</option>
+            <option value="documents">documents</option>
+            <option value="hybrid">hybrid</option>
+          </select>
+          <select id="f-fallback">
+            <option value="">全部拒答状态</option>
+            <option value="true">是拒答</option>
+            <option value="false">非拒答</option>
+          </select>
+          <button class="btn" onclick="load(1)">查询</button>
+          <button class="btn btn-ghost" onclick="exportCsv()">导出 CSV</button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>时间</th><th>问题</th><th>mode</th><th>intent</th><th>ok</th><th>fallback</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody id="list"></tbody>
+          </table>
+        </div>
+        <div class="empty" id="empty" style="display:none">暂无符合条件的会话记录</div>
+
+        <div class="pager">
+          <span>每页</span>
+          <select id="page-size" onchange="load(1)">
+            <option value="10">10</option>
+            <option value="20" selected>20</option>
+            <option value="50">50</option>
+          </select>
+          <span>条</span>
+          <button class="btn btn-ghost btn-sm" onclick="load(page-1)" id="prev">上一页</button>
+          <span id="page-info">第 1 页 / 共 0 条</span>
+          <button class="btn btn-ghost btn-sm" onclick="load(page+1)" id="next">下一页</button>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- 详情弹窗 -->
+<div class="modal-mask" id="detail-mask">
+  <div class="modal" style="max-width:640px">
+    <div class="modal-head">会话详情</div>
+    <div class="modal-body" id="detail-body"></div>
+    <div class="modal-foot"><button class="btn" onclick="closeDetail()">关闭</button></div>
+  </div>
+</div>
+
+<script src="/admin-ui/common.js"></script>
+<script>
+requireAuth();
+injectSidebar('conversations');
+document.getElementById('today').textContent = todayString();
+
+let page = 1, total = 0, pageSize = 20;
+
+function statusTag(r) {
+  if (r.is_error) return '<span class="tag tag-err">报错</span>';
+  if (r.fallback) return '<span class="tag tag-warn">拒答</span>';
+  return '<span class="tag tag-ok">正常</span>';
+}
+
+async function load(p) {
+  page = p;
+  pageSize = parseInt(document.getElementById('page-size').value);
+  const q = new URLSearchParams({ page, page_size: pageSize });
+  const kw = document.getElementById('f-keyword').value.trim(); if (kw) q.set('keyword', kw);
+  const mode = document.getElementById('f-mode').value; if (mode) q.set('mode', mode);
+  const fb = document.getElementById('f-fallback').value; if (fb) q.set('fallback', fb);
+  const st = document.getElementById('f-start').value; if (st) q.set('start', st);
+  const en = document.getElementById('f-end').value; if (en) q.set('end', en + 'T23:59:59');
+
+  const resp = await api('/admin/conversations?' + q.toString());
+  const d = await resp.json();
+  total = d.total;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  document.getElementById('page-info').textContent = `第 ${page} 页 / 共 ${total} 条`;
+  document.getElementById('prev').disabled = page <= 1;
+  document.getElementById('next').disabled = page >= totalPages;
+  document.getElementById('empty').style.display = total === 0 ? '' : 'none';
+
+  document.getElementById('list').innerHTML = d.items.map(r => `
+    <tr style="cursor:pointer" onclick="showDetail(${r.id})">
+      <td>${(r.created_at || '').slice(0, 19)}</td>
+      <td><span class="ellipsis" title="${esc(r.question)}">${esc(r.question)}</span></td>
+      <td>${esc(r.mode || '')}</td>
+      <td title="${esc(r.intent || '')}">${esc(r.intent ? intentCn(r.intent) : '-')}</td>
+      <td>${r.ok}</td>
+      <td>${r.fallback}</td>
+      <td>${statusTag(r)}</td>
+      <td onclick="event.stopPropagation()">
+        <button class="btn btn-link btn-sm" onclick="showDetail(${r.id})">详情</button>
+        <button class="btn btn-danger btn-sm" onclick="del(${r.id})">删除</button>
+      </td>
+    </tr>`).join('');
+}
+
+async function showDetail(id) {
+  const resp = await api('/admin/conversations/' + id);
+  const d = await resp.json();
+  document.getElementById('detail-body').innerHTML = `
+    <p><b>问题：</b>${esc(d.question)}</p>
+    <p><b>回答：</b></p>
+    <div style="white-space:pre-wrap;background:var(--paper);padding:14px;border-radius:10px">${esc(d.answer || '(空)')}</div>
+    <p style="margin-top:12px;font-size:13px;color:var(--text-muted)">
+      mode=${esc(d.mode || '')} · intent=${esc(d.intent || '')} · ok=${d.ok} · fallback=${d.fallback} · 是否报错=${d.is_error} · 时间=${esc(d.created_at || '')}
+    </p>
+    ${d.error ? `<p style="color:var(--danger)"><b>错误信息：</b>${esc(d.error)}</p>` : ''}`;
+  document.getElementById('detail-mask').classList.add('show');
+}
+function closeDetail() { document.getElementById('detail-mask').classList.remove('show'); }
+
+function del(id) {
+  confirmDialog('删除会话', '确认删除该会话？删除后将进入回收站，可在回收站恢复。', async () => {
+    const resp = await api('/admin/conversations/' + id, { method: 'DELETE' });
+    const d = await resp.json().catch(() => ({}));
+    if (!resp.ok) { toast(d.detail || '删除失败', 'error'); return; }
+    toast('已删除，进入回收站');
+    load(page);
+  }, '删除', true);
+}
+
+async function exportCsv() {
+  const q = new URLSearchParams();
+  const kw = document.getElementById('f-keyword').value.trim(); if (kw) q.set('keyword', kw);
+  const mode = document.getElementById('f-mode').value; if (mode) q.set('mode', mode);
+  const fb = document.getElementById('f-fallback').value; if (fb) q.set('fallback', fb);
+  const st = document.getElementById('f-start').value; if (st) q.set('start', st);
+  const en = document.getElementById('f-end').value; if (en) q.set('end', en + 'T23:59:59');
+  const resp = await api('/admin/conversations/export?' + q.toString());
+  if (!resp.ok) { toast('导出失败', 'error'); return; }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'conversations.csv';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+load(1);
+</script>
+</body>
+</html>

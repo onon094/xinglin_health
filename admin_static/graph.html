@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>知识图谱管理 · 杏林后台</title>
+<link rel="stylesheet" href="/static/common.css">
+<style>
+  .tab-btn { padding: 9px 20px; border-radius: 10px 10px 0 0; border: 1px solid transparent; cursor: pointer; font-size: 14px; background: transparent; color: var(--text-muted); }
+  .tab-btn.active { background: var(--card); color: var(--primary); border-color: var(--border); border-bottom-color: var(--card); font-weight: 600; }
+  .tab-bar { border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+  .node-select-list { border: 1px solid var(--border); border-radius: 8px; background: #fff; max-height: 240px; overflow-y: auto; display: none; margin-top: 4px; }
+  .node-opt { padding: 8px 12px; cursor: pointer; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .node-opt:hover { background: var(--ok-bg); }
+  .prop-row { display: grid; grid-template-columns: 160px 1fr; gap: 10px; align-items: center; margin-bottom: 8px; }
+  .prop-row label { font-size: 13px; color: var(--text-muted); }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <header class="topbar"><h1>知识图谱管理</h1><div class="date" id="today"></div></header>
+    <main class="content">
+      <div class="card panel">
+        <div class="tab-bar">
+          <button class="tab-btn active" id="tab-node" onclick="switchTab('nodes')">节点</button>
+          <button class="tab-btn" id="tab-rel" onclick="switchTab('rels')">关系</button>
+        </div>
+
+        <!-- 节点页 -->
+        <div id="panel-nodes">
+          <div class="filters">
+            <select id="gn-label"><option value="">全部标签</option></select>
+            <input id="gn-keyword" placeholder="名称搜索">
+            <button class="btn" onclick="loadNodes(1)">查询</button>
+            <span class="spacer"></span>
+            <button class="btn" onclick="openNodeForm()">新增节点</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>标签</th><th>名称</th><th>属性</th><th>操作</th></tr></thead>
+              <tbody id="node-list"></tbody>
+            </table>
+          </div>
+          <div class="empty" id="node-empty" style="display:none">暂无符合条件的节点</div>
+          <div class="pager">
+            <span>每页</span><select id="node-size" onchange="loadNodes(1)"><option>10</option><option selected>20</option><option>50</option></select><span>条</span>
+            <button class="btn btn-ghost btn-sm" onclick="loadNodes(nodePage-1)" id="node-prev">上一页</button>
+            <span id="node-info">第 1 页</span>
+            <button class="btn btn-ghost btn-sm" onclick="loadNodes(nodePage+1)" id="node-next">下一页</button>
+          </div>
+        </div>
+
+        <!-- 关系页 -->
+        <div id="panel-rels" style="display:none">
+          <div class="filters">
+            <select id="gr-type"><option value="">全部关系类型</option></select>
+            <input id="gr-keyword" placeholder="节点名称搜索">
+            <button class="btn" onclick="loadRels(1)">查询</button>
+            <span class="spacer"></span>
+            <button class="btn" onclick="openRelForm()">新增关系</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>起点</th><th>关系类型</th><th>终点</th><th>证据强度</th><th>操作</th></tr></thead>
+              <tbody id="rel-list"></tbody>
+            </table>
+          </div>
+          <div class="empty" id="rel-empty" style="display:none">暂无符合条件的关系</div>
+          <div class="pager">
+            <span>每页</span><select id="rel-size" onchange="loadRels(1)"><option>10</option><option selected>20</option><option>50</option></select><span>条</span>
+            <button class="btn btn-ghost btn-sm" onclick="loadRels(relPage-1)" id="rel-prev">上一页</button>
+            <span id="rel-info">第 1 页</span>
+            <button class="btn btn-ghost btn-sm" onclick="loadRels(relPage+1)" id="rel-next">下一页</button>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- 通用表单弹窗 -->
+<div class="modal-mask" id="form-mask">
+  <div class="modal">
+    <div class="modal-head" id="form-title"></div>
+    <div class="modal-body" id="form-body"></div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeForm()">取消</button>
+      <button class="btn" id="form-save" onclick="saveForm()">保存</button>
+    </div>
+  </div>
+</div>
+
+<script src="/admin-ui/common.js"></script>
+<script>
+requireAuth();
+injectSidebar('graph');
+document.getElementById('today').textContent = todayString();
+
+let meta = null;
+let nodePage = 1, relPage = 1;
+let formMode = '';        // node-create / node-edit / rel-create / rel-edit
+let editId = null;
+let nodeSearchCache = { start: [], end: [] };
+
+async function loadMeta() {
+  if (meta) return meta;
+  const resp = await api('/admin/graph/meta');
+  meta = await resp.json();
+  const labelSel = document.getElementById('gn-label');
+  meta.node_labels.forEach(l => { const o = document.createElement('option'); o.value = l; o.textContent = labelCn(l); labelSel.appendChild(o); });
+  const typeSel = document.getElementById('gr-type');
+  meta.rel_types.forEach(t => { const o = document.createElement('option'); o.value = t; o.textContent = relCn(t); typeSel.appendChild(o); });
+  return meta;
+}
+
+function switchTab(sub) {
+  document.getElementById('tab-node').className = 'tab-btn' + (sub === 'nodes' ? ' active' : '');
+  document.getElementById('tab-rel').className = 'tab-btn' + (sub === 'rels' ? ' active' : '');
+  document.getElementById('panel-nodes').style.display = sub === 'nodes' ? '' : 'none';
+  document.getElementById('panel-rels').style.display = sub === 'rels' ? '' : 'none';
+  if (sub === 'nodes') loadNodes(1); else loadRels(1);
+}
+
+function propsBrief(p) {
+  if (!p) return '';
+  return Object.keys(p).filter(k => k !== 'name').map(k => `${propCn(k)}:${p[k]}`).join('，').slice(0, 60);
+}
+
+/* ---------- 节点 ---------- */
+function openNodeForm(id) {
+  formMode = id ? 'node-edit' : 'node-create';
+  editId = id || null;
+  document.getElementById('form-title').textContent = id ? '编辑节点' : '新增节点';
+  const item = id ? nodeCache[id] : null;
+  const label = item ? item.label : meta.node_labels[0];
+  const props = item ? item.props : {};
+  const propDefs = meta.nodes[label].properties;
+  let html = `<div class="field"><label>标签<span class="req">*</span></label>
+    <select id="nf-label" ${item ? 'disabled' : ''}>` +
+    meta.node_labels.map(l => `<option value="${l}" ${l === label ? 'selected' : ''}>${labelCn(l)}</option>`).join('') +
+    `</select></div>
+    <div class="field"><label>名称<span class="req">*</span></label><input id="nf-name" value="${esc(item ? item.name : '')}"></div>
+    <div class="field"><label>属性</label>`;
+  Object.keys(propDefs).filter(k => k !== 'name').forEach(k => {
+    html += `<div class="prop-row"><label title="${esc(k)}">${esc(propDefs[k] || propCn(k))}</label><input id="nf-prop-${k}" value="${esc(props[k] ?? '')}"></div>`;
+  });
+  html += `</div><div class="field err-hint" id="nf-err"></div>`;
+  document.getElementById('form-body').innerHTML = html;
+  document.getElementById('form-mask').classList.add('show');
+}
+
+let nodeCache = {};
+async function loadNodes(p) {
+  await loadMeta();
+  nodePage = p;
+  const size = parseInt(document.getElementById('node-size').value);
+  const q = new URLSearchParams({ page: p, page_size: size });
+  const label = document.getElementById('gn-label').value; if (label) q.set('label', label);
+  const kw = document.getElementById('gn-keyword').value.trim(); if (kw) q.set('keyword', kw);
+  const resp = await api('/admin/graph/nodes?' + q.toString());
+  const d = await resp.json();
+  nodeCache = {};
+  d.items.forEach(r => nodeCache[r.id] = r);
+  const totalPages = Math.max(1, Math.ceil(d.total / size));
+  document.getElementById('node-info').textContent = `第 ${p} 页 / 共 ${d.total} 条`;
+  document.getElementById('node-prev').disabled = p <= 1;
+  document.getElementById('node-next').disabled = p >= totalPages;
+  document.getElementById('node-empty').style.display = d.total === 0 ? '' : 'none';
+  document.getElementById('node-list').innerHTML = d.items.map(r => `
+    <tr>
+      <td title="${esc(r.label)}">${esc(labelCn(r.label))}</td>
+      <td>${esc(r.name)}</td>
+      <td><span class="ellipsis" title="${esc(propsBrief(r.props))}">${esc(propsBrief(r.props))}</span></td>
+      <td>
+        <button class="btn btn-link btn-sm" onclick="openNodeForm('${esc(r.id)}')">编辑</button>
+        <button class="btn btn-danger btn-sm" onclick="delNode('${esc(r.id)}', '${esc(r.name)}')">删除</button>
+      </td>
+    </tr>`).join('');
+}
+
+function delNode(id, name) {
+  confirmDialog('删除节点', `确认删除节点「${name}」？其连带关系将一并进入回收站。`, async () => {
+    const resp = await api('/admin/graph/nodes/' + encodeURIComponent(id), { method: 'DELETE' });
+    const d = await resp.json().catch(() => ({}));
+    if (!resp.ok) { toast(d.detail || '删除失败', 'error'); return; }
+    toast('已删除，进入回收站');
+    loadNodes(nodePage);
+  }, '删除', true);
+}
+
+/* ---------- 关系 ---------- */
+async function loadRels(p) {
+  await loadMeta();
+  relPage = p;
+  const size = parseInt(document.getElementById('rel-size').value);
+  const q = new URLSearchParams({ page: p, page_size: size });
+  const t = document.getElementById('gr-type').value; if (t) q.set('rel_type', t);
+  const kw = document.getElementById('gr-keyword').value.trim(); if (kw) q.set('keyword', kw);
+  const resp = await api('/admin/graph/relationships?' + q.toString());
+  const d = await resp.json();
+  relCache = {};
+  d.items.forEach(r => relCache[r.id] = r);
+  const totalPages = Math.max(1, Math.ceil(d.total / size));
+  document.getElementById('rel-info').textContent = `第 ${p} 页 / 共 ${d.total} 条`;
+  document.getElementById('rel-prev').disabled = p <= 1;
+  document.getElementById('rel-next').disabled = p >= totalPages;
+  document.getElementById('rel-empty').style.display = d.total === 0 ? '' : 'none';
+  document.getElementById('rel-list').innerHTML = d.items.map(r => `
+    <tr>
+      <td>${esc(r.start_name)}</td>
+      <td title="${esc(r.type)}">${esc(relCn(r.type))}</td>
+      <td>${esc(r.end_name)}</td>
+      <td>${r.props && r.props.evidence ? `<span class="tag tag-warn">${esc(r.props.evidence)}</span>` : '-'}</td>
+      <td>
+        <button class="btn btn-link btn-sm" onclick="openRelForm('${esc(r.id)}')">编辑</button>
+        <button class="btn btn-danger btn-sm" onclick="delRel('${esc(r.id)}', '${esc(r.type)}')">删除</button>
+      </td>
+    </tr>`).join('');
+}
+let relCache = {};
+
+function openRelForm(id) {
+  formMode = id ? 'rel-edit' : 'rel-create';
+  editId = id || null;
+  document.getElementById('form-title').textContent = id ? '编辑关系' : '新增关系';
+  const item = id ? relCache[id] : null;
+  const type = item ? item.type : meta.rel_types[0];
+  const props = item ? item.props : {};
+  const evidence = props.evidence || '';
+  const other = {};
+  Object.keys(props).forEach(k => { if (k !== 'evidence') other[k] = props[k]; });
+  document.getElementById('form-body').innerHTML = `
+    <div class="field"><label>起点节点<span class="req">*</span></label>
+      <input id="rf-start-input" placeholder="输入节点名称搜索" value="${esc(item ? item.start_name : '')}" ${item ? 'disabled' : ''} oninput="searchNode('start', this.value)">
+      <div class="node-select-list" id="rf-start-list"></div>
+      <input type="hidden" id="rf-start-id" value="${esc(item ? item.start_id : '')}">
+    </div>
+    <div class="field"><label>关系类型<span class="req">*</span></label>
+      <select id="rf-type" ${item ? 'disabled' : ''}>${meta.rel_types.map(t => `<option value="${t}" ${t === type ? 'selected' : ''}>${relCn(t)}</option>`).join('')}</select>
+    </div>
+    <div class="field"><label>终点节点<span class="req">*</span></label>
+      <input id="rf-end-input" placeholder="输入节点名称搜索" value="${esc(item ? item.end_name : '')}" ${item ? 'disabled' : ''} oninput="searchNode('end', this.value)">
+      <div class="node-select-list" id="rf-end-list"></div>
+      <input type="hidden" id="rf-end-id" value="${esc(item ? item.end_id : '')}">
+    </div>
+    <div class="field"><label>证据强度 evidence（可选）</label><input id="rf-evidence" value="${esc(evidence)}"></div>
+    <div class="field"><label>其他属性（JSON，可选）</label><input id="rf-other" value="${esc(JSON.stringify(other))}"></div>
+    <div class="field err-hint" id="rf-err"></div>`;
+  document.getElementById('form-mask').classList.add('show');
+}
+
+function delRel(id, type) {
+  confirmDialog('删除关系', `确认删除该「${relCn(type)}」关系？将进入回收站。`, async () => {
+    const resp = await api('/admin/graph/relationships/' + encodeURIComponent(id), { method: 'DELETE' });
+    const d = await resp.json().catch(() => ({}));
+    if (!resp.ok) { toast(d.detail || '删除失败', 'error'); return; }
+    toast('已删除，进入回收站');
+    loadRels(relPage);
+  }, '删除', true);
+}
+
+/* ---------- 节点搜索选择器 ---------- */
+let searchTimer = null;
+function searchNode(type, keyword) {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(async () => {
+    const listEl = document.getElementById('rf-' + type + '-list');
+    if (!keyword.trim()) { listEl.style.display = 'none'; return; }
+    const resp = await api('/admin/graph/nodes?keyword=' + encodeURIComponent(keyword) + '&page_size=10');
+    const d = await resp.json();
+    nodeSearchCache[type] = d.items;
+    listEl.innerHTML = d.items.map((r, i) => `
+      <div class="node-opt" onclick="pickNode('${type}', ${i})">
+        <span class="tag tag-neutral" title="${esc(r.label)}">${esc(labelCn(r.label))}</span>${esc(r.name)}
+      </div>`).join('');
+    listEl.style.display = d.items.length ? 'block' : 'none';
+  }, 300);
+}
+function pickNode(type, index) {
+  const r = nodeSearchCache[type][index];
+  document.getElementById('rf-' + type + '-id').value = r.id;
+  document.getElementById('rf-' + type + '-input').value = r.name;
+  document.getElementById('rf-' + type + '-list').style.display = 'none';
+}
+
+/* ---------- 保存 ---------- */
+async function saveForm() {
+  const errEl = document.getElementById(formMode.startsWith('node') ? 'nf-err' : 'rf-err');
+  errEl.textContent = '';
+  const btn = document.getElementById('form-save');
+  btn.disabled = true;
+  try {
+    let url, method, payload;
+    if (formMode === 'node-create' || formMode === 'node-edit') {
+      const label = document.getElementById('nf-label').value;
+      const name = document.getElementById('nf-name').value.trim();
+      if (!name) { errEl.textContent = '请填写名称'; return; }
+      const props = {};
+      Object.keys(meta.nodes[label].properties).filter(k => k !== 'name').forEach(k => {
+        const v = document.getElementById('nf-prop-' + k).value.trim();
+        if (v) props[k] = v;
+      });
+      payload = { name, props };
+      if (formMode === 'node-create') payload.label = label;
+      url = formMode === 'node-create' ? '/admin/graph/nodes' : '/admin/graph/nodes/' + encodeURIComponent(editId);
+      method = formMode === 'node-create' ? 'POST' : 'PUT';
+    } else {
+      const startId = document.getElementById('rf-start-id').value;
+      const relType = document.getElementById('rf-type').value;
+      const endId = document.getElementById('rf-end-id').value;
+      const props = {};
+      const ev = document.getElementById('rf-evidence').value.trim();
+      if (ev) props.evidence = ev;
+      const otherStr = document.getElementById('rf-other').value.trim();
+      if (otherStr) {
+        try { Object.assign(props, JSON.parse(otherStr)); }
+        catch (e) { errEl.textContent = '其他属性 JSON 格式错误'; return; }
+      }
+      if (formMode === 'rel-create') {
+        if (!startId || !endId) { errEl.textContent = '请选择起点和终点节点'; return; }
+        payload = { start_id: startId, rel_type: relType, end_id: endId, props };
+        url = '/admin/graph/relationships';
+        method = 'POST';
+      } else {
+        payload = { props };
+        url = '/admin/graph/relationships/' + encodeURIComponent(editId);
+        method = 'PUT';
+      }
+    }
+    const resp = await api(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) { errEl.textContent = data.detail || '保存失败'; return; }
+    toast('保存成功');
+    closeForm();
+    formMode.startsWith('node') ? loadNodes(nodePage) : loadRels(relPage);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function closeForm() { document.getElementById('form-mask').classList.remove('show'); }
+function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+// 从「未收录问题池」跳转时带入关键词，自动填入节点搜索框
+const _kw = new URLSearchParams(location.search).get('keyword');
+if (_kw) document.getElementById('gn-keyword').value = _kw;
+
+loadMeta().then(() => loadNodes(1));
+</script>
+</body>
+</html>

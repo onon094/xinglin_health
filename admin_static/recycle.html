@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>回收站 · 杏林后台</title>
+<link rel="stylesheet" href="/static/common.css">
+<style>
+  .tab-btn { padding: 9px 20px; border-radius: 10px 10px 0 0; border: 1px solid transparent; cursor: pointer; font-size: 14px; background: transparent; color: var(--text-muted); }
+  .tab-btn.active { background: var(--card); color: var(--primary); border-color: var(--border); border-bottom-color: var(--card); font-weight: 600; }
+  .tab-bar { border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <header class="topbar"><h1>回收站</h1><div class="date" id="today"></div></header>
+    <main class="content">
+      <div class="card panel">
+        <div class="tab-bar">
+          <button class="tab-btn active" id="tab-conversation" onclick="switchType('conversation')">会话</button>
+          <button class="tab-btn" id="tab-graph_node" onclick="switchType('graph_node')">图谱节点</button>
+          <button class="tab-btn" id="tab-graph_relationship" onclick="switchType('graph_relationship')">图谱关系</button>
+          <button class="tab-btn" id="tab-vector_item" onclick="switchType('vector_item')">向量条目</button>
+        </div>
+        <div class="filters">
+          <span class="hint">回收站记录保留 30 天，超期自动清理</span>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>名称摘要</th><th>删除时间</th><th>剩余保留天数</th><th>操作</th></tr></thead>
+            <tbody id="list"></tbody>
+          </table>
+        </div>
+        <div class="empty" id="empty" style="display:none">回收站暂无该类型记录</div>
+
+        <div class="pager">
+          <span>每页</span><select id="page-size" onchange="load(1)"><option>10</option><option selected>20</option><option>50</option></select><span>条</span>
+          <button class="btn btn-ghost btn-sm" onclick="load(page-1)" id="prev">上一页</button>
+          <span id="page-info">第 1 页</span>
+          <button class="btn btn-ghost btn-sm" onclick="load(page+1)" id="next">下一页</button>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script src="/admin-ui/common.js"></script>
+<script>
+requireAuth();
+injectSidebar('recycle');
+document.getElementById('today').textContent = todayString();
+
+let page = 1, pageSize = 20, curType = 'conversation', retentionDays = 30;
+
+function switchType(type) {
+  curType = type;
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('tab-' + type).classList.add('active');
+  load(1);
+}
+
+function remainingDays(deletedAt) {
+  const deleted = new Date(deletedAt);
+  const elapsed = Math.floor((Date.now() - deleted.getTime()) / 86400000);
+  const remain = retentionDays - elapsed;
+  return remain < 0 ? 0 : remain;
+}
+
+async function load(p) {
+  page = p;
+  pageSize = parseInt(document.getElementById('page-size').value);
+  const q = new URLSearchParams({ page: p, page_size: pageSize, item_type: curType });
+  const resp = await api('/admin/recycle-bin?' + q.toString());
+  const d = await resp.json();
+  retentionDays = d.retention_days || 30;
+  const totalPages = Math.max(1, Math.ceil(d.total / pageSize));
+  document.getElementById('page-info').textContent = `第 ${p} 页 / 共 ${d.total} 条`;
+  document.getElementById('prev').disabled = p <= 1;
+  document.getElementById('next').disabled = p >= totalPages;
+  document.getElementById('empty').style.display = d.total === 0 ? '' : 'none';
+  document.getElementById('list').innerHTML = d.items.map(r => {
+    const remain = remainingDays(r.deleted_at);
+    const remainTag = remain <= 3 ? `<span class="tag tag-err">${remain} 天</span>` : `<span class="tag tag-neutral">${remain} 天</span>`;
+    return `<tr>
+      <td><span class="ellipsis" title="${esc(r.summary)}">${esc(r.summary)}</span></td>
+      <td>${(r.deleted_at || '').slice(0, 19)}</td>
+      <td>${remainTag}</td>
+      <td>
+        <button class="btn btn-link btn-sm" onclick="restore(${r.id})">恢复</button>
+        <button class="btn btn-danger btn-sm" onclick="purge(${r.id}, '${esc(r.summary)}')">彻底删除</button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+async function restore(id) {
+  const resp = await api('/admin/recycle-bin/' + id + '/restore', { method: 'POST' });
+  const d = await resp.json().catch(() => ({}));
+  if (!resp.ok) { toast(d.detail || '恢复失败', 'error'); return; }
+  toast('已恢复');
+  load(page);
+}
+
+function purge(id, summary) {
+  confirmDialog('彻底删除', `确认彻底删除「${summary}」？彻底删除后不可恢复！`, async () => {
+    const resp = await api('/admin/recycle-bin/' + id, { method: 'DELETE' });
+    const d = await resp.json().catch(() => ({}));
+    if (!resp.ok) { toast(d.detail || '删除失败', 'error'); return; }
+    toast('已彻底删除');
+    load(page);
+  }, '彻底删除', true);
+}
+
+function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+load(1);
+</script>
+</body>
+</html>

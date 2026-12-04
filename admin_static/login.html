@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>管理员登录 · 杏林大健康</title>
+<link rel="stylesheet" href="/static/common.css">
+<style>
+  .login-page {
+    min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    padding: 20px;
+  }
+  .login-card {
+    width: 100%; max-width: 380px; padding: 44px 40px 32px;
+  }
+  .login-brand { text-align: center; margin-bottom: 30px; }
+  .login-brand .seal { width: 52px; height: 52px; font-size: 28px; border-radius: 12px; margin-bottom: 14px; }
+  .login-brand h1 { font-size: 26px; letter-spacing: 2px; }
+  .login-sub { color: var(--text-muted); font-size: 14px; margin-top: 4px; }
+  .login-btn { width: 100%; padding: 12px; font-size: 16px; letter-spacing: 6px; margin-top: 6px; }
+  .login-error { color: var(--danger); font-size: 13px; text-align: center; min-height: 20px; margin-bottom: 8px; }
+  .login-foot { color: var(--text-muted); font-size: 12px; text-align: center; margin-top: 18px; }
+</style>
+</head>
+<body>
+<div class="login-page">
+  <div class="login-card card">
+    <div class="login-brand">
+      <span class="seal">杏</span>
+      <h1>杏林大健康</h1>
+      <p class="login-sub">管理员登录</p>
+    </div>
+
+    <div class="field">
+      <label>账号<span class="req">*</span></label>
+      <input id="username" placeholder="请输入管理员账号" autocomplete="username">
+    </div>
+    <div class="field">
+      <label>密码<span class="req">*</span></label>
+      <input id="password" type="password" placeholder="请输入密码" autocomplete="current-password">
+    </div>
+
+    <div class="login-error" id="error"></div>
+    <button class="btn login-btn" id="submit" onclick="doLogin()">登 录</button>
+    <p class="login-foot">本后台仅供平台管理员使用</p>
+  </div>
+</div>
+
+<script>
+// 已登录直接跳总览
+if (localStorage.getItem('admin_token')) { location.href = '/admin-ui/index.html'; }
+
+async function doLogin() {
+  const username = document.getElementById('username').value.trim();
+  const password = document.getElementById('password').value;
+  const errEl = document.getElementById('error');
+  const btn = document.getElementById('submit');
+  errEl.textContent = '';
+
+  if (!username) { errEl.textContent = '请输入账号'; return; }
+  if (!password) { errEl.textContent = '请输入密码'; return; }
+
+  btn.disabled = true;
+  try {
+    const resp = await fetch('/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) { errEl.textContent = data.detail || '登录失败'; return; }
+    localStorage.setItem('admin_token', data.token);
+    localStorage.setItem('admin_username', data.username || 'admin');
+    location.href = '/admin-ui/index.html';
+  } catch (e) {
+    errEl.textContent = '网络错误，请稍后重试';
+  } finally {
+    btn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>

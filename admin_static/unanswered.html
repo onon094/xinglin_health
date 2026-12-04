@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>未收录问题池 · 杏林后台</title>
+<link rel="stylesheet" href="/static/common.css">
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <header class="topbar"><h1>未收录问题池</h1><div class="date" id="today"></div></header>
+    <main class="content">
+      <div class="card panel">
+        <div class="filters">
+          <select id="u-status">
+            <option value="">全部状态</option>
+            <option value="pending">未处理</option>
+            <option value="done">已处理</option>
+            <option value="ignored">忽略</option>
+          </select>
+          <button class="btn" onclick="load(1)">查询</button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>问题</th><th>意图</th><th>提问时间</th><th>处理状态</th><th>操作</th></tr></thead>
+            <tbody id="list"></tbody>
+          </table>
+        </div>
+        <div class="empty" id="empty" style="display:none">暂无未收录问题</div>
+
+        <div class="pager">
+          <span>每页</span><select id="page-size" onchange="load(1)"><option>10</option><option selected>20</option><option>50</option></select><span>条</span>
+          <button class="btn btn-ghost btn-sm" onclick="load(page-1)" id="prev">上一页</button>
+          <span id="page-info">第 1 页</span>
+          <button class="btn btn-ghost btn-sm" onclick="load(page+1)" id="next">下一页</button>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script src="/admin-ui/common.js"></script>
+<script>
+requireAuth();
+injectSidebar('unanswered');
+document.getElementById('today').textContent = todayString();
+
+let page = 1, pageSize = 20;
+
+function statusTag(s) {
+  if (s === 'done') return '<span class="tag tag-ok">已处理</span>';
+  if (s === 'ignored') return '<span class="tag tag-neutral">忽略</span>';
+  return '<span class="tag tag-warn">未处理</span>';
+}
+
+async function load(p) {
+  page = p;
+  pageSize = parseInt(document.getElementById('page-size').value);
+  const q = new URLSearchParams({ page: p, page_size: pageSize });
+  const st = document.getElementById('u-status').value; if (st) q.set('status', st);
+  const resp = await api('/admin/unanswered?' + q.toString());
+  const d = await resp.json();
+  const totalPages = Math.max(1, Math.ceil(d.total / pageSize));
+  document.getElementById('page-info').textContent = `第 ${p} 页 / 共 ${d.total} 条`;
+  document.getElementById('prev').disabled = p <= 1;
+  document.getElementById('next').disabled = p >= totalPages;
+  document.getElementById('empty').style.display = d.total === 0 ? '' : 'none';
+  document.getElementById('list').innerHTML = d.items.map(r => `
+    <tr>
+      <td><span class="ellipsis" title="${esc(r.question)}">${esc(r.question)}</span></td>
+      <td title="${esc(r.intent || '')}">${esc(r.intent ? intentCn(r.intent) : '-')}</td>
+      <td>${(r.created_at || '').slice(0, 19)}</td>
+      <td>${statusTag(r.status)}</td>
+      <td>
+        <button class="btn btn-link btn-sm" onclick="gotoGraph('${esc(r.question)}')">去图谱补</button>
+        <button class="btn btn-link btn-sm" onclick="gotoVector('${esc(r.question)}')">去向量补</button>
+        <button class="btn btn-link btn-sm" onclick="setStatus(${r.id}, 'done')">标记已处理</button>
+        <button class="btn btn-link btn-sm" onclick="setStatus(${r.id}, 'ignored')">忽略</button>
+      </td>
+    </tr>`).join('');
+}
+
+function gotoGraph(question) {
+  location.href = 'graph.html?keyword=' + encodeURIComponent(question);
+}
+function gotoVector(question) {
+  location.href = 'vector.html?keyword=' + encodeURIComponent(question);
+}
+
+async function setStatus(id, status) {
+  const resp = await api('/admin/unanswered/' + id + '/status', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status })
+  });
+  const d = await resp.json().catch(() => ({}));
+  if (!resp.ok) { toast(d.detail || '操作失败', 'error'); return; }
+  toast(status === 'done' ? '已标记为处理' : '已忽略');
+  load(page);
+}
+
+function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+load(1);
+</script>
+</body>
+</html>

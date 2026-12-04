@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>操作日志 · 杏林后台</title>
+<link rel="stylesheet" href="/static/common.css">
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <header class="topbar"><h1>操作日志</h1><div class="date" id="today"></div></header>
+    <main class="content">
+      <div class="card panel">
+        <div style="background:var(--warn-bg);color:var(--warn-fg);padding:12px 16px;border-radius:10px;margin-bottom:16px;font-size:13px">
+          提示：操作日志接口待接入（后端暂未提供），当前为页面占位。
+        </div>
+
+        <div class="filters">
+          <select id="log-action" disabled>
+            <option value="">全部动作类型</option>
+            <option value="login">登录</option>
+            <option value="create">新增</option>
+            <option value="update">修改</option>
+            <option value="delete">删除</option>
+            <option value="restore">恢复</option>
+            <option value="purge">彻底删除</option>
+          </select>
+          <button class="btn" disabled>查询</button>
+          <span class="hint">（待接口）</span>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>时间</th><th>动作</th><th>对象</th><th>结果</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="empty">暂无操作日志数据</div>
+
+        <div class="pager">
+          <span>每页</span><select disabled><option>20</option></select><span>条</span>
+          <button class="btn btn-ghost btn-sm" disabled>上一页</button>
+          <span style="color:var(--text-muted)">第 1 页</span>
+          <button class="btn btn-ghost btn-sm" disabled>下一页</button>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script src="/admin-ui/common.js"></script>
+<script>
+requireAuth();
+injectSidebar('logs');
+document.getElementById('today').textContent = todayString();
+</script>
+</body>
+</html>
